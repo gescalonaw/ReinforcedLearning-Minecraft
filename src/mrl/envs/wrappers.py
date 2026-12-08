@@ -190,6 +190,31 @@ class FlatDiscreteAction(gym.ActionWrapper):
         return np.array([act // self.n_camera, act % self.n_camera])
 
 
+class FlatHybridAction(gym.ActionWrapper):
+    """Tuple(Discrete(8), Box(2)) -> un solo vector Box(3) para los agentes híbridos.
+
+    act[0]   = índice del combo de teclas (0..7, guardado como número real)
+    act[1:3] = cámara continua en [-1, 1] (pitch, yaw); HybridCamera la escala a grados
+
+    Tianshou guarda las acciones en el buffer como arreglos, así que la acción híbrida
+    se representa como un vector de 3 números en vez de una tupla.
+    """
+
+    def __init__(self, env):
+        super().__init__(env)
+        assert isinstance(env.action_space, gym.spaces.Tuple)
+        self.n_keys = int(env.action_space.spaces[0].n)
+        low = np.array([0.0, -1.0, -1.0], dtype=np.float32)
+        high = np.array([float(self.n_keys), 1.0, 1.0], dtype=np.float32)
+        self.action_space = gym.spaces.Box(low, high, dtype=np.float32)
+
+    def action(self, act):
+        act = np.asarray(act, dtype=np.float32).reshape(-1)
+        key = int(np.clip(np.floor(act[0]), 0, self.n_keys - 1))
+        camera = np.clip(act[1:3], -1.0, 1.0)
+        return key, camera
+
+
 class PovArray(gym.ObservationWrapper):
     """Dict(pov, vec) -> un solo arreglo uint8 (C, 64, 64).
 
@@ -289,15 +314,19 @@ def make_env(task="treechop", mode="discrete", action_repeat=4, n_frames=4,
     return env
 
 
-def make_agent_env(task="treechop", action_repeat=4, n_frames=4, camera_deg=15.0,
-                   fake=False, seed=None):
-    """Entorno para los agentes discretos de Tianshou.
+def make_agent_env(task="treechop", mode="discrete", action_repeat=4, n_frames=4,
+                   camera_deg=15.0, fake=False, seed=None):
+    """Entorno para los agentes (PPO y SAC, discretos e híbridos).
 
-    Observación: Box uint8 (C, 64, 64). Acción: Discrete(72).
+    Observación: Box uint8 (C, 64, 64), igual en ambos modos.
+    Acción:
+        mode="discrete" -> Discrete(72): 8 combos de teclas x 9 giros fijos de camera_deg
+        mode="hybrid"   -> Box(3): [combo de teclas 0..7, cámara continua en [-1, 1]^2],
+                           con giro máximo de camera_deg grados (mismo rango que la discreta)
     """
-    env = make_env(task, "discrete", action_repeat=action_repeat, n_frames=n_frames,
+    env = make_env(task, mode, action_repeat=action_repeat, n_frames=n_frames,
                    camera_deg=camera_deg, fake=fake)
-    env = FlatDiscreteAction(env)
+    env = FlatDiscreteAction(env) if mode == "discrete" else FlatHybridAction(env)
     env = PovArray(env)
     if seed is not None:
         env.seed(seed)

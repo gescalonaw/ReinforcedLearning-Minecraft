@@ -1,4 +1,7 @@
-"""Entrena PPO o SAC discreto (Tianshou) en MineRL con cámara discreta.
+"""Entrena PPO o SAC en MineRL, con cámara discreta o híbrida.
+
+    --mode discrete (por defecto): PPO / SAC discreto de Tianshou, Discrete(72)
+    --mode hybrid:  PPO / SAC híbridos propios (mrl/hybrid.py): 8 combos de teclas + cámara continua
 
 Ejemplos:
     # Prueba rápida sin Minecraft (segundos): verifica que todo el código corre
@@ -9,13 +12,17 @@ Ejemplos:
     python scripts/train.py --algo ppo --task treechop --seed 0
     python scripts/train.py --algo sac --task treechop --seed 0 --steps 100000
 
+    # Híbridos (misma configuración que su versión discreta)
+    python scripts/train.py --algo ppo --mode hybrid --seed 0 --steps 500000
+    python scripts/train.py --algo sac --mode hybrid --preset denso --seed 0 --steps 500000
+
     # Retomar un entrenamiento cortado (mismo comando + --resume)
     python scripts/train.py --algo ppo --task treechop --seed 0 --resume
 
     # Cambiar un hiperparámetro
     python scripts/train.py --algo ppo --hp ent_coef=0.02 --hp lr=1e-4
 
-Resultados en runs/<task>/<algo>_discrete/seed<N>/:
+Resultados en runs/<task>/<algo>_<mode>[_<preset>]/seed<N>/:
     config.json      configuración usada
     episodes.csv     un renglón por episodio de entrenamiento (retorno, largo, paso)
     checkpoint.pth   se guarda al final de cada época (para --resume)
@@ -42,7 +49,7 @@ from tianshou.trainer import offpolicy_trainer, onpolicy_trainer  # noqa: E402
 from tianshou.utils import TensorboardLogger  # noqa: E402
 from torch.utils.tensorboard import SummaryWriter  # noqa: E402
 
-from mrl.agents import BUILDERS, PRESETS, load_checkpoint, save_checkpoint  # noqa: E402
+from mrl.agents import PRESETS, build, load_checkpoint, save_checkpoint  # noqa: E402
 from mrl.envs import AutoRestart, make_agent_env  # noqa: E402
 
 
@@ -86,6 +93,8 @@ def parse_hp(items):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--algo", choices=["ppo", "sac"], required=True)
+    p.add_argument("--mode", choices=["discrete", "hybrid"], default="discrete",
+                   help="cámara discreta (Tianshou) o híbrida (implementación propia)")
     p.add_argument("--task", choices=["treechop", "navigate"], default="treechop")
     p.add_argument("--steps", type=int, default=100_000, help="pasos del agente en total")
     p.add_argument("--step-per-epoch", type=int, default=10_000,
@@ -121,7 +130,7 @@ def main():
             hp.pop("buffer_size"), hp.pop("start_steps")
         args.logdir = os.path.join(ROOT, "runs_dryrun")
 
-    run_dir = os.path.join(args.logdir, args.task, f"{args.algo}_discrete" + (f"_{args.preset}" if args.preset else ""),
+    run_dir = os.path.join(args.logdir, args.task, f"{args.algo}_{args.mode}" + (f"_{args.preset}" if args.preset else ""),
                            f"seed{args.seed}")
     os.makedirs(run_dir, exist_ok=True)
     ckpt_path = os.path.join(run_dir, "checkpoint.pth")
@@ -135,20 +144,20 @@ def main():
     def env_fn(rank):
         def _make():
             env = AutoRestart(lambda: make_agent_env(
-                args.task, action_repeat=args.action_repeat,
+                args.task, mode=args.mode, action_repeat=args.action_repeat,
                 camera_deg=args.camera_deg, fake=args.dry_run))
             return EpisodeCSV(env, os.path.join(run_dir, f"episodes{'' if rank == 0 else rank}.csv"))
         return _make
 
-    probe = make_agent_env(args.task, fake=True)  # solo para leer los espacios (no abre Minecraft)
-    obs_shape, n_actions = probe.observation_space.shape, probe.action_space.n
-    action_space = probe.action_space
+    probe = make_agent_env(args.task, mode=args.mode, fake=True)  # solo lee los espacios
+    obs_shape, action_space = probe.observation_space.shape, probe.action_space
+    n_actions = action_space.n if args.mode == "discrete" else list(action_space.shape)
     probe.close()
 
     VecEnv = DummyVectorEnv if args.n_envs == 1 else SubprocVectorEnv
     train_envs = VecEnv([env_fn(i) for i in range(args.n_envs)])
 
-    policy, cfg = BUILDERS[args.algo](obs_shape, n_actions, action_space, device=args.device, **hp)
+    policy, cfg = build(args.algo, args.mode, obs_shape, action_space, device=args.device, **hp)
 
     if args.algo == "ppo":
         buffer = VectorReplayBuffer(cfg["step_per_collect"], args.n_envs)
@@ -162,7 +171,8 @@ def main():
     train_collector = Collector(policy, train_envs, buffer, exploration_noise=False)
 
     config = dict(vars(args), algo_hparams=cfg, obs_shape=list(obs_shape), n_actions=n_actions,
-                  library="tianshou==0.4.8")
+                  library="tianshou==0.4.8",
+                  implementation="tianshou" if args.mode == "discrete" else "propia (mrl/hybrid.py)")
     with open(os.path.join(run_dir, "config.json"), "w") as f:
         json.dump(config, f, indent=2)
 
@@ -182,7 +192,7 @@ def main():
         return ckpt_path
 
     max_epoch = max(1, args.steps // args.step_per_epoch)
-    print(f"[{args.algo.upper()} discreto] tarea={args.task} semilla={args.seed} "
+    print(f"[{args.algo.upper()} {args.mode}] tarea={args.task} semilla={args.seed} "
           f"pasos={max_epoch * args.step_per_epoch} acciones={n_actions} obs={tuple(obs_shape)}")
     print(f"Resultados en {run_dir}")
     t0 = time.time()

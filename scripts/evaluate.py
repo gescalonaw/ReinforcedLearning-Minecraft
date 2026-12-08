@@ -11,6 +11,7 @@ Ejemplos:
     python scripts/evaluate.py --run runs/treechop/ppo_discrete/seed0
     python scripts/evaluate.py --run runs/treechop/sac_discrete/seed0 --episodes 5 --video
     python scripts/evaluate.py --run runs/treechop/ppo_discrete/seed0 --stochastic
+    python scripts/evaluate.py --run runs/treechop/sac_hybrid_denso/seed0
     python scripts/evaluate.py --random --task treechop          # línea base: agente al azar
     python scripts/evaluate.py --run runs_dryrun/treechop/ppo_discrete/seed0 --dry-run
 
@@ -32,8 +33,9 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
-from mrl.agents import BUILDERS, greedy_action, load_checkpoint, sample_action  # noqa: E402
+from mrl.agents import build, greedy_action, load_checkpoint, sample_action  # noqa: E402
 from mrl.envs import make_agent_env  # noqa: E402
+from mrl.envs.wrappers import N_KEY_COMBOS  # noqa: E402
 
 GOAL_REWARD = 100.0  # Navigate: llegar al diamante da +100 en un paso
 
@@ -64,13 +66,14 @@ def main():
         with open(os.path.join(args.run, "config.json")) as f:
             cfg = json.load(f)
     task = args.task or cfg.get("task", "treechop")
-    env = make_agent_env(task, action_repeat=cfg.get("action_repeat", 4),
+    mode_act = cfg.get("mode", "discrete")  # runs antiguos no guardaban el modo: discretos
+    env = make_agent_env(task, mode=mode_act, action_repeat=cfg.get("action_repeat", 4),
                          camera_deg=cfg.get("camera_deg", 15.0), fake=args.dry_run)
 
     policy = None
     if not args.random:
-        policy, _ = BUILDERS[cfg["algo"]](env.observation_space.shape, env.action_space.n,
-                                          env.action_space, device=args.device, **cfg.get("algo_hparams", {}))
+        policy, _ = build(cfg["algo"], mode_act, env.observation_space.shape, env.action_space,
+                          device=args.device, **cfg.get("algo_hparams", {}))
         weights = args.weights or next(
             (os.path.join(args.run, n) for n in ("policy.pth", "checkpoint.pth")
              if os.path.exists(os.path.join(args.run, n))), None)
@@ -84,7 +87,7 @@ def main():
     np.random.seed(args.seed_offset)
     mode = "random" if args.random else ("stochastic" if args.stochastic else "deterministic")
     name = "random" if args.random else (
-        f"{cfg['algo']}_discrete" + (f"_{cfg['preset']}" if cfg.get("preset") else ""))
+        f"{cfg['algo']}_{mode_act}" + (f"_{cfg['preset']}" if cfg.get("preset") else ""))
     suffix = "_stochastic" if args.stochastic and not args.random else ""
     out_dir = args.out or args.run or os.path.join(ROOT, "runs", task, "random")
     os.makedirs(out_dir, exist_ok=True)
@@ -95,7 +98,11 @@ def main():
         env.seed(world_seed)
         obs = env.reset()
         ret, length, success, done, info = 0.0, 0, False, False, {}
-        counts = np.zeros(env.action_space.n, dtype=int)
+        # Discreta: se cuenta cada una de las 72 acciones. Híbrida: los 8 combos de teclas,
+        # y además el tamaño medio del giro de cámara (en grados).
+        n_count = env.action_space.n if mode_act == "discrete" else N_KEY_COMBOS
+        counts = np.zeros(n_count, dtype=int)
+        cam_abs = []
         t0 = time.time()
         while not done:
             if args.random:
@@ -104,7 +111,12 @@ def main():
                 act = sample_action(policy, torch.as_tensor(obs))
             else:
                 act = greedy_action(policy, torch.as_tensor(obs))
-            counts[int(act)] += 1
+            if mode_act == "discrete":
+                counts[int(act)] += 1
+            else:
+                act = np.asarray(act, dtype=np.float32)
+                counts[int(np.clip(np.floor(act[0]), 0, N_KEY_COMBOS - 1))] += 1
+                cam_abs.append(np.abs(np.clip(act[1:3], -1, 1)) * cfg.get("camera_deg", 15.0))
             obs, reward, done, info = env.step(act)
             ret += reward
             length += 1
@@ -120,6 +132,9 @@ def main():
                    top_action=int(counts.argmax()),
                    top_action_frac=round(float(counts.max() / max(1, counts.sum())), 3),
                    seconds=round(time.time() - t0, 1))
+        if mode_act == "hybrid":
+            m = np.mean(cam_abs, axis=0) if cam_abs else np.zeros(2)
+            row.update(mean_abs_pitch_deg=round(float(m[0]), 2), mean_abs_yaw_deg=round(float(m[1]), 2))
         rows.append(row)
         print(row)
 

@@ -6,10 +6,14 @@ Lee los registros de TensorBoard de todas las corridas en runs/<tarea>/ y dibuja
             PPO: la registra directamente (update/loss/ent)
             SAC: se calcula a partir de α y de la pérdida de α:
                  loss_α = -log α · (H_objetivo - H)   =>   H = H_objetivo + loss_α / log α
+            Híbridos (--mode hybrid): entropía de las teclas (update/ent/keys, máx. ln 8).
+                 La de la cámara es continua (puede ser negativa) y no se compara con la discreta.
 
 Ejemplos:
     python scripts/plot_curvas.py
     python scripts/plot_curvas.py --task treechop --smooth 20 --out results/curvas_treechop.png
+    python scripts/plot_curvas.py --mode hybrid
+    python scripts/plot_curvas.py --mode all        # recompensa de discretos e híbridos juntos
 """
 import argparse
 import glob
@@ -25,7 +29,8 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COLORS = {"ppo_discrete": "#1f77b4", "sac_discrete": "#d62728",
-          "sac_discrete_estable": "#ff7f0e"}
+          "sac_discrete_estable": "#ff7f0e", "sac_discrete_denso": "#9467bd",
+          "ppo_hybrid": "#17becf", "sac_hybrid_denso": "#e377c2"}
 
 
 def scalars(acc, tag):
@@ -55,11 +60,13 @@ def main():
     p.add_argument("--runs", default=os.path.join(ROOT, "runs"))
     p.add_argument("--task", default="treechop")
     p.add_argument("--smooth", type=int, default=10, help="ventana de suavizado (episodios / registros)")
+    p.add_argument("--mode", choices=["discrete", "hybrid", "all"], default="discrete")
     p.add_argument("--out", default=None)
     args = p.parse_args()
 
     run_dirs = sorted(d for d in glob.glob(os.path.join(args.runs, args.task, "*", "seed*"))
-                      if os.path.exists(os.path.join(d, "config.json")))
+                      if os.path.exists(os.path.join(d, "config.json"))
+                      and (args.mode == "all" or f"_{args.mode}" in d.split(os.sep)[-2]))
     if not run_dirs:
         raise SystemExit(f"No hay corridas en {os.path.join(args.runs, args.task)}")
 
@@ -71,7 +78,8 @@ def main():
         variant, seed = d.split(os.sep)[-2], d.split(os.sep)[-1]
         with open(os.path.join(d, "config.json")) as f:
             cfg = json.load(f)
-        n_actions = cfg.get("n_actions", 72)
+        hybrid = cfg.get("mode", "discrete") == "hybrid"
+        n_actions = 8 if hybrid else cfg.get("n_actions", 72)
         acc = EventAccumulator(d, size_guidance={"scalars": 0})
         acc.Reload()
         color = COLORS.get(variant, None)
@@ -84,7 +92,11 @@ def main():
             ax_r.plot(x[len(x) - len(ys):], ys, ls, color=color, label=label, lw=1.6)
 
         f = grad_to_env(cfg)
-        if cfg["algo"] == "ppo":
+        if hybrid:
+            gx, h = scalars(acc, "update/ent/keys")
+            if cfg["algo"] == "sac":
+                targets[variant] = cfg["algo_hparams"]["target_entropy_scale"] * math.log(8)
+        elif cfg["algo"] == "ppo":
             gx, h = scalars(acc, "update/loss/ent")
         else:
             gx, a = scalars(acc, "update/alpha")
@@ -111,16 +123,20 @@ def main():
                   transform=tr)
 
     ax_r.set_ylabel("troncos por episodio")
-    ax_r.set_title(f"MineRL {args.task}: entrenamiento (cámara discreta)")
+    titulo = {"discrete": "cámara discreta", "hybrid": "cámara híbrida",
+              "all": "discreta e híbrida"}[args.mode]
+    ax_r.set_title(f"MineRL {args.task}: entrenamiento ({titulo})")
     ax_r.grid(alpha=0.3)
     ax_r.legend(fontsize=8, ncol=2)
-    ax_h.set_ylabel("entropía de la política (nats)")
+    ax_h.set_ylabel("entropía de la política (nats)" if args.mode == "discrete"
+                    else "entropía (nats; híbridos: solo teclas)")
     ax_h.set_xlabel("pasos del entorno")
     ax_h.set_ylim(0, hmax + 0.4)
     ax_h.grid(alpha=0.3)
     fig.tight_layout()
 
-    out = args.out or os.path.join(ROOT, "results", f"curvas_{args.task}.png")
+    out = args.out or os.path.join(
+        ROOT, "results", f"curvas_{args.task}" + ("" if args.mode == "discrete" else f"_{args.mode}") + ".png")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, dpi=150)
     print("Gráfico:", out)

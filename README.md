@@ -47,28 +47,33 @@ python scripts/check_env.py                          # ¿funciona MineRL?
 python scripts/test_wrappers.py --agent-env          # ¿funciona el entorno de los agentes?
 python scripts/train.py --algo ppo --dry-run         # ¿corre el entrenamiento? (sin Minecraft)
 python scripts/train.py --algo sac --task treechop --seed 0     # entrenar
+python scripts/train.py --algo ppo --mode hybrid --seed 0      # híbrido (implementación propia)
 python scripts/evaluate.py --run runs/treechop/sac_discrete/seed0   # evaluar
 tensorboard --logdir runs                            # curvas de aprendizaje
 ```
 
-Guía paso a paso del entrenamiento: [docs/ENTRENAMIENTO.md](docs/ENTRENAMIENTO.md).
+Guía paso a paso del entrenamiento: [docs/ENTRENAMIENTO.md](docs/ENTRENAMIENTO.md). Agentes híbridos: [docs/HIBRIDOS.md](docs/HIBRIDOS.md).
 
 ## Estructura
 
 ```
 ├── docs/
 │   ├── INSTALL_MINERL.md     instalación de MineRL en WSL
-│   └── ENTRENAMIENTO.md      entrenar y evaluar PPO / SAC discretos
+│   ├── ENTRENAMIENTO.md      entrenar y evaluar PPO / SAC discretos
+│   └── HIBRIDOS.md           diseño y uso de PPO / SAC híbridos
 ├── src/mrl/
 │   ├── envs/wrappers.py      entorno compartido por los 4 agentes
 │   ├── envs/fake.py          Minecraft simulado (pruebas)
 │   ├── networks.py           CNN para las imágenes
-│   └── agents.py             PPO y SAC discreto (Tianshou)
+│   ├── agents.py             PPO y SAC discreto (Tianshou)
+│   └── hybrid.py             PPO y SAC híbridos (implementación propia)
 ├── scripts/
 │   ├── check_env.py          prueba de MineRL + pasos/seg + video
 │   ├── test_wrappers.py      prueba del entorno con acciones al azar
 │   ├── train.py              entrenamiento
-│   └── evaluate.py           evaluación en mundos fijos
+│   ├── evaluate.py           evaluación en mundos fijos
+│   ├── plot_curvas.py        curvas de entrenamiento
+│   └── sanity_hybrid.py      prueba de cordura de los híbridos (sin Minecraft)
 ├── environment.yml           entorno conda
 └── .gitignore                data/, runs/, out/, modelos y videos no se suben
 ```

@@ -1,5 +1,7 @@
 # Entrenar PPO y SAC discretos
 
+> Para los agentes híbridos (teclas + cámara continua) ver [HIBRIDOS.md](HIBRIDOS.md): se entrenan con los mismos comandos más `--mode hybrid`.
+
 Esta guía cubre la primera etapa del proyecto: entrenar los dos agentes de **cámara discreta** (PPO y SAC) en MineRL. Los algoritmos **no los implementamos nosotros**: vienen de la librería [Tianshou 0.4.8](https://github.com/thu-ml/tianshou/tree/v0.4.8). Nuestro código solo arma el entorno, la red y los scripts para entrenar y evaluar.
 
 | Agente | Clase de Tianshou | Paper |
@@ -280,7 +282,8 @@ src/mrl/
 ├── envs/wrappers.py   entorno: repetición de acción, pila de frames, cámara discreta/híbrida, Discrete(72)
 ├── envs/fake.py       Minecraft simulado para --dry-run
 ├── networks.py        CNN Nature (codificador de imágenes)
-└── agents.py          arma PPO y SAC discreto de Tianshou + hiperparámetros
+├── agents.py          arma PPO y SAC discreto de Tianshou + hiperparámetros
+└── hybrid.py          PPO y SAC híbridos (implementación propia, ver docs/HIBRIDOS.md)
 scripts/
 ├── train.py           entrenar
 ├── evaluate.py        evaluar en mundos fijos

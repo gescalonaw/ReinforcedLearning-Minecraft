@@ -10,6 +10,7 @@ from .wrappers import (
     DiscreteCamera,
     HybridCamera,
     FlatDiscreteAction,
+    FlatHybridAction,
     PovArray,
     make_env,
     make_agent_env,

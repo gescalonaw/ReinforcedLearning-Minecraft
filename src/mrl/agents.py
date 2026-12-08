@@ -1,5 +1,8 @@
 """PPO y SAC discretos, tomados de Tianshou 0.4.8 (no los implementamos nosotros).
 
+Los agentes híbridos (teclas discretas + cámara continua) sí son implementación
+propia y están en mrl/hybrid.py; build() elige entre ambos.
+
     PPO:          tianshou.policy.PPOPolicy           (Schulman et al., 2017)
     SAC discreto: tianshou.policy.DiscreteSACPolicy   (Christodoulou, 2019)
 
@@ -178,6 +181,8 @@ def build_sac(obs_shape, n_actions, action_space, device="cpu", **hp):
 
 def optimizers(policy):
     """Diccionario nombre -> optimizador, para guardar y retomar checkpoints."""
+    if hasattr(policy, "optim_dict"):  # agentes híbridos (mrl/hybrid.py)
+        return policy.optim_dict()
     if isinstance(policy, DiscreteSACPolicy):
         return {
             "actor_optim": policy.actor_optim,
@@ -215,6 +220,8 @@ def load_checkpoint(policy, path, device="cpu", with_optims=True):
 def greedy_action(policy, obs):
     """Acción determinista (la más probable del actor) para una sola observación."""
     policy.eval()
+    if getattr(policy, "is_hybrid", False):  # híbridos: devuelve [k, cámara_pitch, cámara_yaw]
+        return policy.act(obs, stochastic=False)
     logits, _ = policy.actor(obs[None])
     return int(logits.argmax(-1)[0])
 
@@ -223,8 +230,19 @@ def greedy_action(policy, obs):
 def sample_action(policy, obs):
     """Acción estocástica: se sortea según las probabilidades del actor (como al entrenar)."""
     policy.eval()
+    if getattr(policy, "is_hybrid", False):
+        return policy.act(obs, stochastic=True)
     logits, _ = policy.actor(obs[None])
     return int(torch.distributions.Categorical(logits=logits).sample()[0])
 
 
 BUILDERS = {"ppo": build_ppo, "sac": build_sac}
+
+
+def build(algo, mode, obs_shape, action_space, device="cpu", **hp):
+    """Arma el agente: mode="discrete" (Tianshou, Discrete(72)) o "hybrid" (mrl/hybrid.py)."""
+    if mode == "hybrid":
+        from .envs.wrappers import N_KEY_COMBOS
+        from .hybrid import HYBRID_BUILDERS
+        return HYBRID_BUILDERS[algo](obs_shape, N_KEY_COMBOS, action_space, device=device, **hp)
+    return BUILDERS[algo](obs_shape, action_space.n, action_space, device=device, **hp)
