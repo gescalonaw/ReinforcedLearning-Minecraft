@@ -47,6 +47,9 @@ SAC_DEFAULTS = dict(
     n_step=1,                   # retornos de n pasos (1 = SAC estándar)
     alpha_min=0.0,              # límites para α automático (0 = sin límite)
     alpha_max=0.0,
+    prioritized=0,   # 1 = buffer con prioridad (PER)
+    per_alpha=0.6,
+    per_beta=0.4,
 )
 
 # Configuraciones alternativas, elegibles con --preset en scripts/train.py.
@@ -62,7 +65,10 @@ PRESETS = {
         #     los valores Q, para que los críticos distingan acciones (falla de la semilla 0)
         #   - α acotado a [0,005; 0,5]: no puede irse a 0 ni explotar (falla de la semilla 1)
         "robusto": dict(target_entropy_scale=0.5, start_steps=20_000, target_update_steps=8_000,
-                        n_step=3, alpha_min=0.005, alpha_max=0.5),
+                        n_step=3, alpha_min=0.005, alpha_max=0.5),               
+        "denso": dict(target_entropy_scale=0.5, start_steps=20_000, target_update_steps=8_000,
+                n_step=5, alpha_min=0.005, alpha_max=0.2,
+                update_per_step=0.5, prioritized=1),
     },
     "ppo": {},
 }

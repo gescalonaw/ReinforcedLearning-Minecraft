@@ -36,6 +36,7 @@ import gym  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from tianshou.data import Collector, VectorReplayBuffer  # noqa: E402
+from tianshou.data import PrioritizedVectorReplayBuffer
 from tianshou.env import DummyVectorEnv, SubprocVectorEnv  # noqa: E402
 from tianshou.trainer import offpolicy_trainer, onpolicy_trainer  # noqa: E402
 from tianshou.utils import TensorboardLogger  # noqa: E402
@@ -94,6 +95,8 @@ def main():
     p.add_argument("--n-envs", type=int, default=1,
                    help="Minecraft en paralelo (cada uno usa ~3 GB de RAM)")
     p.add_argument("--threads", type=int, default=4, help="hilos de PyTorch")
+    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu",
+                   help="cuda o cpu (por defecto cuda si está disponible)")
     p.add_argument("--action-repeat", type=int, default=4)
     p.add_argument("--camera-deg", type=float, default=15.0)
     p.add_argument("--preset", default=None,
@@ -145,12 +148,17 @@ def main():
     VecEnv = DummyVectorEnv if args.n_envs == 1 else SubprocVectorEnv
     train_envs = VecEnv([env_fn(i) for i in range(args.n_envs)])
 
-    policy, cfg = BUILDERS[args.algo](obs_shape, n_actions, action_space, device="cpu", **hp)
+    policy, cfg = BUILDERS[args.algo](obs_shape, n_actions, action_space, device=args.device, **hp)
 
     if args.algo == "ppo":
         buffer = VectorReplayBuffer(cfg["step_per_collect"], args.n_envs)
     else:
-        buffer = VectorReplayBuffer(cfg["buffer_size"], args.n_envs, ignore_obs_next=True)
+        if cfg["prioritized"]:
+            buffer = PrioritizedVectorReplayBuffer(
+                cfg["buffer_size"], args.n_envs, alpha=cfg["per_alpha"],
+                beta=cfg["per_beta"], ignore_obs_next=True)
+        else:
+            buffer = VectorReplayBuffer(cfg["buffer_size"], args.n_envs, ignore_obs_next=True)
     train_collector = Collector(policy, train_envs, buffer, exploration_noise=False)
 
     config = dict(vars(args), algo_hparams=cfg, obs_shape=list(obs_shape), n_actions=n_actions,
@@ -165,7 +173,7 @@ def main():
     if args.resume:
         if not os.path.exists(ckpt_path):
             sys.exit(f"No hay checkpoint en {ckpt_path}")
-        load_checkpoint(policy, ckpt_path)
+        load_checkpoint(policy, ckpt_path, device=args.device)
         print(f"Retomando desde {ckpt_path}")
 
     def save_checkpoint_fn(epoch, env_step, gradient_step):
@@ -195,7 +203,7 @@ def main():
             train_collector.collect(n_step=cfg["start_steps"], random=True)
         result = offpolicy_trainer(update_per_step=cfg["update_per_step"], **common)
 
-    torch.save(policy.state_dict(), os.path.join(run_dir, "policy.pth"))
+    torch.save({k: v.cpu() for k, v in policy.state_dict().items()}, os.path.join(run_dir, "policy.pth"))
     train_envs.close()
     mins = (time.time() - t0) / 60
     print(f"Listo en {mins:.1f} min. Pesos finales: {os.path.join(run_dir, 'policy.pth')}")

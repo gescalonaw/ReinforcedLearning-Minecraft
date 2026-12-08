@@ -52,6 +52,8 @@ def main():
     p.add_argument("--video", action="store_true", help="graba el primer episodio")
     p.add_argument("--out", default=None, help="carpeta de salida (por defecto la del run)")
     p.add_argument("--dry-run", action="store_true", help="Minecraft simulado")
+    p.add_argument("--device", default="cpu",
+                   help="cpu basta: evaluar procesa 1 observación por paso y Minecraft es el cuello de botella")
     args = p.parse_args()
 
     if not args.random and not args.run:
@@ -68,13 +70,13 @@ def main():
     policy = None
     if not args.random:
         policy, _ = BUILDERS[cfg["algo"]](env.observation_space.shape, env.action_space.n,
-                                          env.action_space, device="cpu", **cfg.get("algo_hparams", {}))
+                                          env.action_space, device=args.device, **cfg.get("algo_hparams", {}))
         weights = args.weights or next(
             (os.path.join(args.run, n) for n in ("policy.pth", "checkpoint.pth")
              if os.path.exists(os.path.join(args.run, n))), None)
         if weights is None:
             sys.exit(f"No hay policy.pth ni checkpoint.pth en {args.run}")
-        load_checkpoint(policy, weights, with_optims=False)
+        load_checkpoint(policy, weights, device=args.device, with_optims=False)
         policy.eval()
         print(f"Pesos: {weights}")
 
