@@ -46,6 +46,12 @@ PPO_HYBRID_DEFAULTS = dict(
 SAC_HYBRID_DEFAULTS = dict(
     target_entropy_camera=-2.0,  # entropía objetivo de la cámara = -dim(cámara) (SAC continuo)
     critic_hidden=256,           # capa oculta del crítico Q(s, c) -> 8 valores
+    camera_init_std=0.0,         # >0: la cámara parte centrada (media 0) con este σ (antes de tanh);
+                                 # 0 = inicialización por defecto de PyTorch (σ ≈ 0,9: casi al azar)
+    warmup_policy=0,             # 1: los pasos iniciales se juntan con la política inicial
+                                 # (no con acciones uniformes al azar)
+    alpha_camera_init=0.0,       # >0: α_cámara inicial (0 = parte en 1, recortado a alpha_max)
+    camera_max_std=0.0,          # >0: tope para σ de la cámara (0 = tope estándar e^2)
 )
 
 
@@ -257,17 +263,27 @@ def build_ppo_hybrid(obs_shape, n_keys, action_space, device="cpu", **hp):
 class HybridActor(nn.Module):
     """CNN propia + teclas Linear(512 -> 8) + cámara Linear(512 -> 2 medias + 2 log σ)."""
 
-    def __init__(self, in_channels, n_keys=N_KEY_COMBOS, device="cpu"):
+    def __init__(self, in_channels, n_keys=N_KEY_COMBOS, camera_init_std=0.0,
+                 camera_max_std=0.0, device="cpu"):
         super().__init__()
+        self.log_std_max = math.log(camera_max_std) if camera_max_std > 0 else LOG_STD_MAX
         self.encoder = NatureCNN(in_channels, device=device)
         d = self.encoder.output_dim
         self.key_head = nn.Linear(d, n_keys)
         self.cam_head = nn.Linear(d, 2 * CAM_DIM)
+        if camera_init_std > 0:
+            # Cámara "quieta" al inicio: media ≈ 0 (sin giro) y σ = camera_init_std.
+            # Con la inicialización por defecto σ ≈ 0,9 y la cámara salta ~10° en cada paso,
+            # lo que impide mantener la mira en un tronco el tiempo necesario para romperlo.
+            with torch.no_grad():
+                self.cam_head.weight.mul_(0.01)
+                self.cam_head.bias.zero_()
+                self.cam_head.bias[CAM_DIM:] = math.log(camera_init_std)
 
     def forward(self, obs):
         h, _ = self.encoder(obs)
         mean, log_std = self.cam_head(h).chunk(2, dim=-1)
-        return self.key_head(h), mean, log_std.clamp(LOG_STD_MIN, LOG_STD_MAX)
+        return self.key_head(h), mean, log_std.clamp(LOG_STD_MIN, self.log_std_max)
 
 
 class HybridCritic(nn.Module):
@@ -458,11 +474,14 @@ def build_sac_hybrid(obs_shape, n_keys, action_space, device="cpu", **hp):
     from .agents import SAC_DEFAULTS
     cfg = {**SAC_DEFAULTS, **SAC_HYBRID_DEFAULTS, **hp}
     c = obs_shape[0]
-    actor = HybridActor(c, n_keys, device).to(device)
+    actor = HybridActor(c, n_keys, float(cfg["camera_init_std"]), float(cfg["camera_max_std"]),
+                        device).to(device)
     critic1 = HybridCritic(c, n_keys, int(cfg["critic_hidden"]), device).to(device)
     critic2 = HybridCritic(c, n_keys, int(cfg["critic_hidden"]), device).to(device)
     log_alpha_keys = nn.Parameter(torch.zeros(1, device=device))
-    log_alpha_cam = nn.Parameter(torch.zeros(1, device=device))
+    a_cam0 = float(cfg["alpha_camera_init"])
+    log_alpha_cam = nn.Parameter(torch.full((1,), math.log(a_cam0) if a_cam0 > 0 else 0.0,
+                                            device=device))
     target_update_freq = round(cfg["target_update_steps"] * cfg["update_per_step"]) \
         if cfg["target_update_steps"] else 0
     policy = HybridSACPolicy(

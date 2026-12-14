@@ -210,7 +210,9 @@ def main():
     else:
         if not args.resume:
             # Exploración inicial: acciones al azar para llenar el buffer antes de aprender.
-            train_collector.collect(n_step=cfg["start_steps"], random=True)
+            # warmup_policy=1 (solo híbridos): se junta con la política inicial en vez de
+            # acciones uniformes, para que la cámara inicial "quieta" se use desde el comienzo.
+            train_collector.collect(n_step=cfg["start_steps"], random=not cfg.get("warmup_policy", 0))
         result = offpolicy_trainer(update_per_step=cfg["update_per_step"], **common)
 
     torch.save({k: v.cpu() for k, v in policy.state_dict().items()}, os.path.join(run_dir, "policy.pth"))

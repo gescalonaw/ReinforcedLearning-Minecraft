@@ -79,25 +79,35 @@ Qué mirar en TensorBoard (`update/...`):
 
 ### Si SAC híbrido no aprende: `--preset denso_cam`
 
-Es `denso` sin cambiar nada de lo que comparte con SAC discreto. Lo único distinto es la entropía objetivo de la **cámara**, un parámetro que el discreto no tiene: pasa de -2 a 0.
+**Qué pasó con `denso` (3 semillas, Bastián):**
 
-| | `denso` (cámara -2) | `denso_cam` (cámara 0) |
+- **La cámara nunca dejó de ser casi aleatoria.** `camera_std` se quedó en ~0,86 todo el entrenamiento y `ent/camera` en ~1,3, cerca del máximo de 1,39.
+- **Las teclas también siguieron casi al azar.** `ent/keys` quedó en ~2,0, con máximo 2,08.
+- **α_teclas y α_cámara se fueron al mínimo (0,005).** El problema no fue un exceso de entropía forzada: la política no tenía de dónde aprender.
+- **No aprendió.** La recompensa final fue de 1 a 3 troncos, como un agente al azar.
+
+**Explicación:** con σ ≈ 0,9 la vista salta ~10° en cada paso. Para romper un tronco hay que mantener la mira en él varios pasos seguidos, así que el agente casi nunca recibe recompensa, los críticos no distinguen acciones y la política sigue al azar. En el discreto, una de las 9 opciones de cámara es "no girar", y basta aprender a elegirla. En el híbrido, quedarse quieto exige achicar σ, y para eso hace falta una señal que no llega. PPO híbrido tuvo el mismo síntoma: `camera_std` se quedó en 0,59, y la semilla 2 no aprendió.
+
+**`denso_cam` = `denso` sin cambiar nada de lo compartido con el discreto, más 4 ajustes que solo afectan la cámara:**
+
+| Parámetro | Valor | Para qué |
 |---|---|---|
-| α_cámara | cae al mínimo (0,005) en pocos miles de pasos | se mantiene en un valor intermedio |
-| σ de la cámara | ~0,05 (≈ 1°): casi determinista desde temprano | ~0,25 (≈ 4°): sigue explorando |
-| Riesgo | la cámara se fija antes de que los críticos sepan algo: gira siempre al mismo lado o mira al suelo o al cielo | más ruido en la cámara |
+| `camera_init_std` | 0,2 | la cámara parte centrada (sin giro) y con σ = 0,2 (≈ 3°) |
+| `warmup_policy` | 1 | los 20 000 pasos iniciales usan esa política, no giros uniformes de ±15° |
+| `alpha_camera_init` | 0,005 | α_cámara parte en el mínimo: si parte en 0,2, el bono de entropía vuelve a abrir σ a ~0,9 |
+| `camera_max_std` | 0,3 | tope a σ (≈ 4,5°) para acotar el ruido de exploración, como el ruido acotado de TD3 |
 
 ```bash
 python scripts/train.py --algo sac --mode hybrid --preset denso_cam --task treechop --seed 0 --steps 500000 --threads 14
 ```
 
-Los resultados quedan en `runs/treechop/sac_hybrid_denso_cam/seed<N>/`. En el informe se reporta como un ajuste específico de la acción continua: todos los hiperparámetros compartidos siguen iguales a los de SAC discreto.
+Los resultados quedan en `runs/treechop/sac_hybrid_denso_cam/seed<N>/`. En el informe se reporta así: con la inicialización estándar, SAC híbrido no aprendió (hallazgo); con una cámara que parte quieta y un ruido acotado, se prueba si eso basta.
 
-Para saber si la cámara colapsó en una corrida, en TensorBoard o con `evaluate.py` mira:
+Qué mirar en TensorBoard:
 
-- `update/camera_std` muy bajo (< 0,1) desde temprano.
-- `update/alpha/camera` pegado en 0,005.
-- En la evaluación, `mean_abs_yaw_deg` cerca de 15, lo que significa que gira al máximo en cada paso.
+- `update/camera_std` ≤ 0,3.
+- `update/ent/keys` bajando de 2,08 hacia 1,04.
+- `train/reward` subiendo sobre ~3 antes de los 150–200k pasos.
 
 ## Evaluar y graficar
 

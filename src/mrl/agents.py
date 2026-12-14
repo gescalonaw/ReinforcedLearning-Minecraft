@@ -73,16 +73,23 @@ PRESETS = {
                 n_step=5, alpha_min=0.005, alpha_max=0.2,
                 update_per_step=0.5, prioritized=1),
         # "denso_cam": solo para SAC híbrido. Es "denso" sin cambios en todo lo que comparte
-        #   con el discreto; cambia solo la entropía objetivo de la cámara (que el discreto
-        #   no tiene): de -2 (SAC continuo estándar) a 0.
-        #   Con -2, α_cámara cae al mínimo en pocos miles de pasos y la cámara se vuelve casi
-        #   determinista antes de que los críticos sepan algo: el agente queda girando siempre
-        #   hacia el mismo lado o mirando al suelo/cielo. Con 0, σ se mantiene ≈ 0,25 (≈ 4°),
-        #   que sigue explorando sin ser ruido puro.
+        #   con el discreto; cambia solo cómo parte la cámara (algo que el discreto no tiene).
+        #   Con "denso" la política de la cámara se quedó casi al azar todo el entrenamiento
+        #   (σ ≈ 0,86, α en el mínimo): la vista salta ~10° en cada paso, el agente no logra
+        #   mantener la mira en un tronco, casi no ve recompensa y los críticos no aprenden.
+        #   - camera_init_std=0.2: la cámara parte centrada (sin giro) con σ = 0,2 (≈ 3°)
+        #   - warmup_policy=1: los 20 000 pasos iniciales usan esa política, no giros al azar
+        #   - alpha_camera_init=0.005: α_cámara parte en el mínimo. Si parte en 0,2, mientras
+        #     los críticos aún no saben nada el bono de entropía domina y vuelve a abrir σ
+        #     a ~0,9 en pocos miles de pasos (lo vimos en la prueba).
+        #   - camera_max_std=0.3: σ de la cámara no puede pasar de 0,3 (≈ 4,5°). Aun con α
+        #     mínimo, el gradiente de críticos que todavía no saben nada abría σ; el tope
+        #     limita el temblor de la vista (como el ruido acotado de TD3).
         "denso_cam": dict(target_entropy_scale=0.5, start_steps=20_000, target_update_steps=8_000,
                           n_step=5, alpha_min=0.005, alpha_max=0.2,
                           update_per_step=0.5, prioritized=1,
-                          target_entropy_camera=0.0),
+                          camera_init_std=0.2, warmup_policy=1, alpha_camera_init=0.005,
+                          camera_max_std=0.3),
     },
     "ppo": {},
 }
