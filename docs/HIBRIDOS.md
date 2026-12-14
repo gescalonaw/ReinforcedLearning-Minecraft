@@ -109,6 +109,24 @@ Qué mirar en TensorBoard:
 - `update/ent/keys` bajando de 2,08 hacia 1,04.
 - `train/reward` subiendo sobre ~3 antes de los 150–200k pasos.
 
+### Último intento: `--preset denso_ancla`
+
+Con `denso_cam` (corrida de 170k pasos) tampoco aprendió:
+
+- `camera_std` quedó en el tope de 0,3.
+- `ent/keys` siguió en ~2,07, es decir, teclas al azar.
+- La recompensa se quedó en ~1 tronco por episodio.
+
+En pruebas de juguete con la configuración `denso`, las teclas aprenden, pero la media de la cámara se va al borde (±1, girar 15° en cada paso) y tanh se satura. Esto pasó también con retornos de 1 paso, así que no se debe a n_step.
+
+`denso_ancla` deja la cámara "anclada" cerca de no girar, salvo que Q muestre claramente que conviene girar. Así el agente puede mantener la mira y las teclas tienen de dónde aprender. Cambia tres cosas:
+
+- `camera_init_std` = 0,1 y `camera_max_std` = 0,15: ruido de ≈1,5° a ≈2°.
+- `camera_mean_reg` = 0,05: penalización L2 a la media antes de tanh, para evitar la saturación (la implementación original de SAC usa 1e-3).
+- Los pasos iniciales vuelven a ser al azar, como en el discreto.
+
+Todo lo compartido con SAC discreto sigue igual. Ahora `update/camera_abs_mean` registra |tanh(media)|: si se acerca a 1, la cámara está saturada.
+
 ## Evaluar y graficar
 
 ```bash

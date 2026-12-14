@@ -90,6 +90,20 @@ PRESETS = {
                           update_per_step=0.5, prioritized=1,
                           camera_init_std=0.2, warmup_policy=1, alpha_camera_init=0.005,
                           camera_max_std=0.3),
+        # "denso_ancla": solo para SAC híbrido (último intento). Igual que "denso" en todo lo
+        #   compartido con el discreto. Con "denso_cam" (170k pasos) no aprendió: la cámara no
+        #   se controla y el agente casi nunca logra cortar. En pruebas de juguete la media de
+        #   la cámara se va al borde (±1 = girar 15° siempre) y tanh se satura.
+        #   Aquí la cámara queda "anclada" cerca de no girar salvo que Q muestre claramente que
+        #   girar conviene, así el agente puede mantener la mira y las teclas reciben recompensa:
+        #   - camera_init_std=0.1, camera_max_std=0.15  (ruido de ≈1,5° a ≈2°)
+        #   - camera_mean_reg=0.05: penalización L2 a la media antes de tanh (evita la saturación)
+        #   - pasos iniciales al azar (como el discreto), α_cámara parte en el mínimo
+        "denso_ancla": dict(target_entropy_scale=0.5, start_steps=20_000, target_update_steps=8_000,
+                            n_step=5, alpha_min=0.005, alpha_max=0.2,
+                            update_per_step=0.5, prioritized=1,
+                            camera_init_std=0.1, camera_max_std=0.15, camera_mean_reg=0.05,
+                            alpha_camera_init=0.005),
     },
     "ppo": {},
 }

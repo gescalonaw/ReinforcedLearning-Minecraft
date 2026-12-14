@@ -52,6 +52,8 @@ SAC_HYBRID_DEFAULTS = dict(
                                  # (no con acciones uniformes al azar)
     alpha_camera_init=0.0,       # >0: α_cámara inicial (0 = parte en 1, recortado a alpha_max)
     camera_max_std=0.0,          # >0: tope para σ de la cámara (0 = tope estándar e^2)
+    camera_mean_reg=0.0,         # >0: penalización L2 a la media de la cámara antes de tanh
+                                 # (como en la implementación original de SAC: mean_reg = 1e-3)
 )
 
 
@@ -328,7 +330,7 @@ class HybridSACPolicy(BasePolicy):
     def __init__(self, actor, critic1, critic2, actor_optim, critic_optim, alpha_optim,
                  log_alpha_keys, log_alpha_cam, target_entropy_keys, target_entropy_cam,
                  n_keys=N_KEY_COMBOS, gamma=0.99, tau=0.005, n_step=1, target_update_freq=0,
-                 alpha_min=0.0, alpha_max=0.0, action_space=None, **kwargs):
+                 alpha_min=0.0, alpha_max=0.0, camera_mean_reg=0.0, action_space=None, **kwargs):
         super().__init__(action_space=action_space, **kwargs)
         import copy
         self.actor, self.critic1, self.critic2 = actor, critic1, critic2
@@ -339,6 +341,7 @@ class HybridSACPolicy(BasePolicy):
         self.target_entropy_keys, self.target_entropy_cam = target_entropy_keys, target_entropy_cam
         self.n_keys, self.gamma, self.tau, self.n_step = n_keys, gamma, tau, int(n_step)
         self.target_update_freq = int(target_update_freq)
+        self.camera_mean_reg = float(camera_mean_reg)
         self._n_updates = 0
         self._log_alpha_bounds = None
         if alpha_min > 0 and alpha_max > 0:
@@ -430,6 +433,10 @@ class HybridSACPolicy(BasePolicy):
         cam_new, logp_c = sample_tanh_gaussian(mean, log_std)
         q = torch.min(self.critic1(batch.obs, cam_new), self.critic2(batch.obs, cam_new))
         actor_loss = ((p_k * (a_k * logp_k - q)).sum(-1) + a_c * logp_c).mean()
+        if self.camera_mean_reg > 0:
+            # Sin esto, si la media antes de tanh crece mucho, tanh se satura (gradiente ≈ 0)
+            # y la cámara queda pegada girando al máximo aunque Q diga que es malo.
+            actor_loss = actor_loss + self.camera_mean_reg * mean.pow(2).sum(-1).mean()
         self.actor_optim.zero_grad()
         actor_loss.backward()
         self.actor_optim.step()
@@ -455,6 +462,7 @@ class HybridSACPolicy(BasePolicy):
             "ent/keys": ent_k.mean().item(),
             "ent/camera": ent_c.mean().item(),
             "camera_std": log_std.exp().mean().item(),
+            "camera_abs_mean": torch.tanh(mean).abs().mean().item(),
         }
 
     def _sync_target(self):
@@ -495,7 +503,8 @@ def build_sac_hybrid(obs_shape, n_keys, action_space, device="cpu", **hp):
         target_entropy_cam=cfg["target_entropy_camera"],
         n_keys=n_keys, gamma=cfg["gamma"], tau=cfg["tau"], n_step=cfg["n_step"],
         target_update_freq=target_update_freq,
-        alpha_min=cfg["alpha_min"], alpha_max=cfg["alpha_max"], action_space=action_space)
+        alpha_min=cfg["alpha_min"], alpha_max=cfg["alpha_max"],
+        camera_mean_reg=cfg["camera_mean_reg"], action_space=action_space)
     return policy, cfg
 
 
