@@ -72,6 +72,17 @@ PRESETS = {
         "denso": dict(target_entropy_scale=0.5, start_steps=20_000, target_update_steps=8_000,
                 n_step=5, alpha_min=0.005, alpha_max=0.2,
                 update_per_step=0.5, prioritized=1),
+        # "denso_cam": solo para SAC híbrido. Es "denso" sin cambios en todo lo que comparte
+        #   con el discreto; cambia solo la entropía objetivo de la cámara (que el discreto
+        #   no tiene): de -2 (SAC continuo estándar) a 0.
+        #   Con -2, α_cámara cae al mínimo en pocos miles de pasos y la cámara se vuelve casi
+        #   determinista antes de que los críticos sepan algo: el agente queda girando siempre
+        #   hacia el mismo lado o mirando al suelo/cielo. Con 0, σ se mantiene ≈ 0,25 (≈ 4°),
+        #   que sigue explorando sin ser ruido puro.
+        "denso_cam": dict(target_entropy_scale=0.5, start_steps=20_000, target_update_steps=8_000,
+                          n_step=5, alpha_min=0.005, alpha_max=0.2,
+                          update_per_step=0.5, prioritized=1,
+                          target_entropy_camera=0.0),
     },
     "ppo": {},
 }

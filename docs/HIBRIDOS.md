@@ -77,6 +77,28 @@ Qué mirar en TensorBoard (`update/...`):
 - PPO: `ent/keys` (máximo ln 8 = 2,08), `ent/camera` y `camera_std`. `camera_std` debería bajar de 0,6 a medida que la cámara se vuelve precisa.
 - SAC: `alpha/keys` y `alpha/camera` deberían moverse dentro de [0,005; 0,2]. `ent/keys` debería ir hacia 1,04 y `ent/camera` hacia -2.
 
+### Si SAC híbrido no aprende: `--preset denso_cam`
+
+Es `denso` sin cambiar nada de lo que comparte con SAC discreto. Lo único distinto es la entropía objetivo de la **cámara**, un parámetro que el discreto no tiene: pasa de -2 a 0.
+
+| | `denso` (cámara -2) | `denso_cam` (cámara 0) |
+|---|---|---|
+| α_cámara | cae al mínimo (0,005) en pocos miles de pasos | se mantiene en un valor intermedio |
+| σ de la cámara | ~0,05 (≈ 1°): casi determinista desde temprano | ~0,25 (≈ 4°): sigue explorando |
+| Riesgo | la cámara se fija antes de que los críticos sepan algo: gira siempre al mismo lado o mira al suelo o al cielo | más ruido en la cámara |
+
+```bash
+python scripts/train.py --algo sac --mode hybrid --preset denso_cam --task treechop --seed 0 --steps 500000 --threads 14
+```
+
+Los resultados quedan en `runs/treechop/sac_hybrid_denso_cam/seed<N>/`. En el informe se reporta como un ajuste específico de la acción continua: todos los hiperparámetros compartidos siguen iguales a los de SAC discreto.
+
+Para saber si la cámara colapsó en una corrida, en TensorBoard o con `evaluate.py` mira:
+
+- `update/camera_std` muy bajo (< 0,1) desde temprano.
+- `update/alpha/camera` pegado en 0,005.
+- En la evaluación, `mean_abs_yaw_deg` cerca de 15, lo que significa que gira al máximo en cada paso.
+
 ## Evaluar y graficar
 
 ```bash
